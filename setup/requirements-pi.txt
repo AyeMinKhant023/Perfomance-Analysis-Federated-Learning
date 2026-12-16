@@ -1,10 +1,11 @@
-# Raspberry Pi 5, Debian 12 (bookworm), Python 3.9.16
-# Full snapshot of the test machine: results/pi5_environment.txt
---extra-index-url https://google-coral.github.io/py-repo/
+# Raspberry Pi 5, Raspberry Pi OS 64-bit (Debian 12 bookworm), Python 3.9.16
+# Versions recorded on the test machine: results/pi5_environment.txt
+# pycoral is installed separately (see README, "Set up the Raspberry Pi").
 flwr==1.15.2
 numpy==1.26.0
 tflite-runtime==2.14.0
-pycoral==2.0.0
 pillow==11.2.1
 psutil==7.0.0
 protobuf==4.25.8
+grpcio==1.73.0
+datasets==3.6.0

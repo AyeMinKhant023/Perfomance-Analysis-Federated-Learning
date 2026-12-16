@@ -4,7 +4,15 @@ Code and summary results for the paper *Performance Analysis of Edge TPU Acceler
 
 **FL-ETPU** runs a frozen, 8-bit backbone on a Coral Edge TPU to extract features once, then trains a small classification head on the CPU with [Flower](https://flower.ai) FedAvg. **FL-CPU** is the same pipeline with the backbone on the CPU.
 
-## Repository layout
+## Contents
+
+1. [What you need](#1-what-you-need)
+2. [Set up the host computer](#2-set-up-the-host-computer)
+3. [Test without any hardware](#3-test-without-any-hardware)
+4. [Set up the Raspberry Pi](#4-set-up-the-raspberry-pi)
+5. [Run federated learning with the Pi](#5-run-federated-learning-with-the-pi)
+6. [Reproduce the experiments](#6-reproduce-the-experiments)
+7. [Troubleshooting](#7-troubleshooting)
 
 | Folder | Contents |
 |---|---|
@@ -15,99 +23,235 @@ Code and summary results for the paper *Performance Analysis of Edge TPU Acceler
 | `setup/` | Python requirements |
 | `fnirsi-usb-power-data-logger/` | Third-party power meter logger (git submodule) |
 
-## Hardware
+## 1. What you need
 
-- Raspberry Pi 5 (4 GB) or Raspberry Pi 3B (1 GB)
-- Coral USB Accelerator
-- A host computer for the server (we used a MacBook), on the same network as the Pi
-- FNIRSI FNB58 USB power meter, between the Pi and its power supply, with its data port connected to the host (energy measurements only)
+| Item | Needed for |
+|---|---|
+| Host computer (we used an Intel MacBook) | Everything. Runs the server, the second client and the experiment scripts |
+| Raspberry Pi 5 (4 GB) or Raspberry Pi 3B (1 GB) | Running on the edge device |
+| Coral USB Accelerator | FL-ETPU |
+| FNIRSI FNB58 USB power meter | Energy measurements only |
 
-## Setup
+The host and the Pi must be on the same network.
 
-Clone **on both the host and the Pi**:
+In the commands below, replace `HOST_IP`, `PI_IP` and `PI_USER` with your own values. To find them:
+
+- Host IP (macOS): `ipconfig getifaddr en0`
+- Pi IP: run `hostname -I` on the Pi
+
+## 2. Set up the host computer
+
+Run these on the host.
+
+**2.1 Install Python 3.9.16** (macOS, with [Homebrew](https://brew.sh)):
+
+```bash
+brew install pyenv
+pyenv install 3.9.16
+```
+
+**2.2 Download the code:**
 
 ```bash
 git clone --recurse-submodules https://github.com/AyeMinKhant023/Perfomance-Analysis-Federated-Learning.git
 cd Perfomance-Analysis-Federated-Learning
 ```
 
-### Raspberry Pi
-
-1. Install the Edge TPU runtime (`libedgetpu1-std`) following the [Coral guide](https://coral.ai/docs/accelerator/get-started/).
-2. Install Python 3.9.16 (for example with [pyenv](https://github.com/pyenv/pyenv)).
-3. `python -m pip install -r setup/requirements-pi.txt`
-
-### Host
+**2.3 Create the environment.** It must be named `.venv` and sit in the repository folder, because the experiment scripts look for it there.
 
 ```bash
-python3.9 -m venv .venv          # the runners expect .venv in the repository root
+~/.pyenv/versions/3.9.16/bin/python3 -m venv .venv
 source .venv/bin/activate
 pip install -r setup/requirements-host.txt
 ```
 
-### Dataset
-
-Run on **both** machines. It downloads CIFAR-10 and writes 2,500 images (250 per class) for each client.
+**2.4 Download the dataset** (needs internet). It writes 2,500 images (250 per class) for each of the two clients.
 
 ```bash
 cd federated_learning
 python download_cifar10_hf.py --output_dir ./data/cifar10
+cd ..
 ```
 
-The Pi uses `client1_data`; the host uses `client2_data`. (On the Pi, also `pip install datasets==3.6.0`, or copy the folder from the host.)
+You should see `Total exported: 5000 images across 10 classes`.
 
-## Quick start: one federated run
+## 3. Test without any hardware
 
-On the host:
+This runs a short FL-CPU training on the host alone, to check that the installation works.
+
+**Terminal 1** (server):
+
+```bash
+cd Perfomance-Analysis-Federated-Learning && source .venv/bin/activate
+cd federated_learning
+python fl_server.py --feature_dim 1024 --num_classes 10 --min_clients 1 --num_rounds 5
+```
+
+**Terminal 2** (client):
+
+```bash
+cd Perfomance-Analysis-Federated-Learning && source .venv/bin/activate
+cd federated_learning
+python fl_client_Mac.py \
+  --embedding_extractor_path ../models/mobilenet_v1_1.0_224_quant_embedding_extractor.tflite \
+  --data_dir ./data/cifar10/client2_data --num_classes 10 \
+  --server_address 127.0.0.1:8080 --track_accuracy
+```
+
+The client first extracts features, then 5 rounds run. It works if the client prints a test accuracy for each round and the server ends with `FL Round completed!`.
+
+## 4. Set up the Raspberry Pi
+
+Start from Raspberry Pi OS **64-bit** (Debian 12 bookworm). Run these on the Pi.
+
+**4.1 Turn on SSH and install system packages:**
+
+```bash
+sudo systemctl enable --now ssh
+sudo apt update
+sudo apt install -y git curl unzip build-essential libssl-dev zlib1g-dev libbz2-dev \
+  libreadline-dev libsqlite3-dev libffi-dev liblzma-dev
+```
+
+**4.2 Install the Edge TPU runtime.** Download Google's official runtime release:
+
+```bash
+cd ~
+curl -LO https://github.com/google-coral/libedgetpu/releases/download/release-grouper/edgetpu_runtime_20221024.zip
+unzip edgetpu_runtime_20221024.zip
+sudo bash edgetpu_runtime/install.sh
+```
+
+When asked about the **maximum operating frequency, answer `N`** (we used the standard speed). Then plug in the Coral USB Accelerator (unplug and plug it again if it was already connected).
+
+Our test Pi had the Debian package `libedgetpu1-std` 16.0 from Coral's apt repository. That repository returned "not found" when we checked in December 2026, hence the download above. If you can still install the package, use it instead.
+
+**4.3 Install Python 3.9.16** (compiling takes a while):
+
+```bash
+curl -fsSL https://pyenv.run | bash
+~/.pyenv/bin/pyenv install 3.9.16
+```
+
+**4.4 Download the code into your home folder:**
+
+```bash
+cd ~
+git clone --recurse-submodules https://github.com/AyeMinKhant023/Perfomance-Analysis-Federated-Learning.git
+cd Perfomance-Analysis-Federated-Learning
+```
+
+**4.5 Install the Python packages:**
+
+```bash
+PY=~/.pyenv/versions/3.9.16/bin/python3
+$PY -m pip install -r setup/requirements-pi.txt
+$PY -m pip install --no-deps --extra-index-url https://google-coral.github.io/py-repo/ pycoral==2.0.0
+```
+
+`--no-deps` is required: `pycoral` 2.0.0 declares an older `tflite-runtime` than the 2.14.0 used here, so a normal install fails.
+
+**4.6 Download the dataset:**
+
+```bash
+cd federated_learning
+$PY download_cifar10_hf.py --output_dir ./data/cifar10
+```
+
+## 5. Run federated learning with the Pi
+
+**On the host** (start this first):
 
 ```bash
 cd federated_learning
 python fl_server.py --feature_dim 1024 --num_classes 10 --min_clients 1 --num_rounds 40
 ```
 
-On the Pi (replace `HOST_IP`):
+If macOS asks whether Python may accept incoming connections, choose **Allow**.
+
+**On the Pi:**
 
 ```bash
-cd federated_learning
-python fl_client.py \
+cd ~/Perfomance-Analysis-Federated-Learning/federated_learning
+~/.pyenv/versions/3.9.16/bin/python3 fl_client.py \
   --embedding_extractor_path ../models/mobilenet_v1_1.0_224_quant_embedding_extractor_edgetpu.tflite \
   --data_dir ./data/cifar10/client1_data --num_classes 10 \
   --server_address HOST_IP:8080
 ```
 
-For FL-CPU, use the model file without `_edgetpu`. For InceptionV3, use `inception_v3_avg_pool*.tflite` and start the server with `--feature_dim 2048`.
+Add `--track_accuracy` to print the test accuracy after every round (leave it out when measuring time or energy).
 
-## Reproducing the experiments
+| To run | Model file in `models/` | Server `--feature_dim` |
+|---|---|---|
+| FL-ETPU, MobileNetV1 | `mobilenet_v1_1.0_224_quant_embedding_extractor_edgetpu.tflite` | 1024 |
+| FL-CPU, MobileNetV1 | `mobilenet_v1_1.0_224_quant_embedding_extractor.tflite` | 1024 |
+| FL-ETPU, InceptionV3 | `inception_v3_avg_pool_edgetpu.tflite` | 2048 |
+| FL-CPU, InceptionV3 | `inception_v3_avg_pool.tflite` | 2048 |
 
-The runners execute on the host, start the server, and control the Pi over SSH. Configure the connection first:
+## 6. Reproduce the experiments
+
+These scripts run **on the host**. They start the server themselves and control the Pi over SSH, so do not start `fl_server.py` or `fl_client.py` by hand. They stop any other program using port 8080.
+
+**6.1 Finish sections 2 and 4 first**, then check that you can log in from the host:
 
 ```bash
-cp .env.example .env      # then edit .env
-source .env
+ssh PI_USER@PI_IP
 ```
 
-Run these from the repository root:
+Type `exit` to come back.
 
-| Experiment | Command | Results |
-|---|---|---|
-| Time and energy, linear head, Pi 5 (Tables 2 and 3) | `python benchmarks/run_cifar10_v2_benchmarks.py --layers 0` | `results/pi5/` |
-| Accuracy, two clients, 5 seeds (Table 8, linear head) | `python benchmarks/run_deterministic_accuracy_v2.py --layers 0` | `results/accuracy_5seeds/` |
-| Accuracy with one hidden layer | `python benchmarks/run_deterministic_accuracy_v2.py --layers 1 --hidden_dim 512 --output_dir results/head_L1_accuracy` | `results/head_L1_accuracy/` |
-| 1 and 5 local epochs, one round | `python benchmarks/run_e3_epochs_energy.py` | `results/local_epochs/` |
-| Slow second client, 10 rounds | `python benchmarks/run_e4_straggler.py` | `results/straggler/` |
-| Offline feature extraction, time and energy | `python benchmarks/run_e5a_offline.py` | `results/feature_comparison/` |
-| CPU vs. Edge TPU feature similarity | `python benchmarks/extract_e5a_features.py` | `results/feature_comparison/` |
+The scripts expect **password** login, as we used. If your Pi logs you in with an SSH key and no password, the straggler experiment (`run_e4_straggler.py`) never starts its second client and hangs.
 
-Add `--help` to a script to see its options. Results for the Raspberry Pi 3B are in `results/pi3b/`.
+**6.2 Enter your Pi's details.** In the repository folder on the host:
 
-Runners may overwrite files in `results/`; use `git diff` to compare your numbers with ours.
+```bash
+cp .env.example .env
+```
 
-## Notes on measurement
+Open `.env` and set `PI_HOST` (for example `PI_USER@PI_IP`) and `PI_PASS`. The file is ignored by git, so your password is not committed. Then load it (again in every new terminal):
+
+```bash
+source .env
+source .venv/bin/activate
+```
+
+**6.3 For energy measurements**, put the FNB58 between the Pi and its power supply, and connect the meter's PC data port to the host.
+
+**6.4 Run an experiment** from the repository folder:
+
+| Experiment | Command | Power meter | Results |
+|---|---|---|---|
+| Time and energy, linear head, Pi 5 (Tables 2 and 3) | `python benchmarks/run_cifar10_v2_benchmarks.py --layers 0` | Yes (add `--mode runtime` to skip energy) | `results/pi5/` |
+| Accuracy, two clients, 5 seeds (Table 8, linear head) | `python benchmarks/run_deterministic_accuracy_v2.py --layers 0` | No | `results/accuracy_5seeds/` |
+| Accuracy with one hidden layer | `python benchmarks/run_deterministic_accuracy_v2.py --layers 1 --hidden_dim 512 --output_dir results/head_L1_accuracy` | No | `results/head_L1_accuracy/` |
+| 1 and 5 local epochs, one round | `python benchmarks/run_e3_epochs_energy.py` | Required | `results/local_epochs/` |
+| Slow second client, 10 rounds | `python benchmarks/run_e4_straggler.py` | Required | `results/straggler/` |
+| Offline feature extraction, time and energy | `python benchmarks/run_e5a_offline.py` | Required | `results/feature_comparison/` |
+| CPU vs. Edge TPU feature similarity | `python benchmarks/extract_e5a_features.py` | No | `results/feature_comparison/` |
+
+Add `--help` to a script to see its options. Results for the Raspberry Pi 3B are in `results/pi3b/`; the setup steps above were recorded on the Pi 5.
+
+The scripts overwrite files in `results/`. Use `git diff` to compare your numbers with ours, and `git checkout results/` to restore ours.
+
+`results/E1_usb/` holds the raw USB 2.0 vs. USB 3.0 measurements (per-image times and run summaries).
+
+### Notes on measurement
 
 - Seeds 42–46 fix the train/test split, head initialization and batch order.
-- Head training uses one BLAS thread (`OPENBLAS_NUM_THREADS=1`); CPU feature extraction uses four TFLite threads.
+- Head training uses one BLAS thread on the Pi (`OPENBLAS_NUM_THREADS=1`); CPU feature extraction uses four TFLite threads.
 - Times and energy depend on cooling, power supply and network, so expect small differences from our numbers.
-- Raw measurement logs are available from the corresponding authors upon reasonable request.
+- Raw measurement logs for the other experiments are available from the corresponding authors upon reasonable request.
+
+## 7. Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `pip` reports `ResolutionImpossible` for `tflite-runtime` | Install `pycoral` separately with `--no-deps` (step 4.5) |
+| `Failed to load delegate` on the Pi | Unplug and replug the Coral, and check that the Edge TPU runtime is installed (step 4.2) |
+| The client cannot reach the server | Check `HOST_IP`, that both devices are on the same network, and that the host firewall allows Python |
+| `Address already in use` | Another server is running: `lsof -ti:8080 \| xargs kill` |
+| `No such file` for `fnirsi_logger` or `phases.txt` | Run `git submodule update --init` |
+| `FNB58 ... not detected` | Connect the meter's PC port with a data cable, or use `--mode runtime` where available |
 
 ## Acknowledgments
 

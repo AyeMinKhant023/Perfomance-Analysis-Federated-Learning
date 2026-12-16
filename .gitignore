@@ -8,3 +8,5 @@ raw_logs*/
 *.npz
 *.log
 phases.txt
+.python-version
+mydata.txt

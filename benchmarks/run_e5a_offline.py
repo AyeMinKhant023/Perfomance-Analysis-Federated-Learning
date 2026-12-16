@@ -114,7 +114,7 @@ def main():
         print("ERROR: FNIRSI FNB58 not detected via HID!", file=sys.stderr)
         sys.exit(1)
 
-    e5a_dir = os.path.join(RESPONSE_DIR, "E5a")
+    e5a_dir = os.path.join(RESPONSE_DIR, "feature_comparison")
     os.makedirs(e5a_dir, exist_ok=True)
     venv_py = os.path.join(PROJECT_ROOT, ".venv", "bin", "python")
     fnb_script = os.path.join(SCRIPT_DIR, "fnb58_mac_logger.py")

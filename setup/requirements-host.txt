@@ -3,7 +3,9 @@ flwr==1.15.2
 numpy==1.26.4
 tensorflow==2.15.1
 pillow==11.2.1
-psutil
+psutil==7.0.0
+protobuf==4.25.8
+grpcio==1.73.1
 datasets==3.6.0
 matplotlib==3.9.4
 pexpect==4.9.0
