@@ -3,10 +3,16 @@ __pycache__/
 *.pyc
 .venv/
 .env
-federated_learning/data/
-raw_logs*/
-*.npz
-*.log
-phases.txt
 .python-version
 mydata.txt
+federated_learning/data/
+federated_learning/features/
+# features of the host client and the boards (rebuilt by the scripts; results/features.json holds the comparison)
+*.npz
+results/cache/
+results/smoke/
+# full logs are published as results/*/raw_logs.zip; only the *_result.json files stay unpacked
+results/*/raw_logs/*
+!results/*/raw_logs/*_result.json
+*.log
+phases.txt
